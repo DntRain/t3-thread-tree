@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(dir=base) as staging:
     package = Path(staging) / 'server'
     package.mkdir()
     for name in ('package.json', 'package-lock.json', 'memory-server.mjs', 'memory.mjs',
-                 'tree.mjs', 'reference.mjs'):
+                 'tree.mjs', 'reference.mjs', 'budget.mjs'):
         shutil.copy2(source / name, package / name)
     subprocess.run(['npm', 'ci', '--ignore-scripts', '--prefer-offline', '--no-fund', '--no-audit'],
                    check=True, cwd=package)

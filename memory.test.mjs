@@ -125,12 +125,52 @@ test('real MCP stdio handshake, discovery, tree traversal, search, read, and val
   try {
     const tools=(await client.listTools()).tools
     assert.deepEqual(tools.map(x=>x.name),['thread_tree','search_messages','read_message'])
+    assert.ok(tools.every(tool=>tool.inputSchema.properties.tokenBudget.minimum===256))
     const call=(name,args)=>client.callTool({name,arguments:args})
     const read=async(name,args)=>JSON.parse((await call(name,args)).content[0].text)
     assert.equal((await read('thread_tree',{threadId:'b'})).total,3)
     const hits=(await read('search_messages',{query:'登录',threadId:'a',scope:'thread'})).hits
     assert.equal((await read('read_message',{messageId:hits[0].messageId})).text,'API 登录 验证')
     assert.ok((await call('read_message',{messageId:'m6'})).isError)
+    assert.ok((await call('read_message',{messageId:'m4',tokenBudget:10})).isError)
+    const part=await read('read_message',{messageId:'m4',tokenBudget:256})
+    assert.ok(part.nextOffset>0 && part.nextOffset<300)
+    assert.equal([...part.text].length,part.nextOffset)
     assert.ok((await call('search_messages',{query:'登录',limit:999})).isError)
   } finally {await client.close()}
+})
+
+test('short-term search retains scope, role and ordering across pages', t=>{
+  const {mem,add}=fixture(t)
+  for(const m of ['n1','n2','n3','n4']) add(m,'a','AI')
+  add('n5','a','AI','assistant')
+  add('n6','other','AI')
+  add('n7','c','AI')
+  const args={query:'AI',threadId:'a',scope:'thread',role:'user',limit:2}
+  const first=mem.find('p',args)
+  assert.deepEqual(first.hits.map(h=>h.messageId),['n4','n3'])
+  const second=mem.find('p',{...args,offset:first.nextOffset})
+  assert.deepEqual(second.hits.map(h=>h.messageId),['n2','n1'])
+  assert.equal(second.nextOffset,null)
+})
+
+test('long messages keep original code point offsets even when case folding expands text',t=>{
+  const {mem,add}=fixture(t)
+  const before='İ😸'.repeat(10000)
+  const term='file[1].(js)'
+  add('z','a',before+term+'🌏'.repeat(1000))
+  const hit=mem.find('p',{query:term}).hits[0]
+  assert.equal(hit.offset,20000-75)
+  assert.ok(hit.snippet.includes(term))
+  assert.equal(mem.read('p',{messageId:hit.messageId,offset:hit.offset,maxChars:240}).text,hit.snippet)
+})
+
+test('warm tree queries do not require a write lock on the relationship index',t=>{
+  const {mem,index}=fixture(t)
+  const warm=mem.query('p',{})
+  const other=new DatabaseSync(index)
+  try {
+    other.exec('BEGIN IMMEDIATE')
+    assert.deepEqual(mem.query('p',{}),warm)
+  } finally {other.close()}
 })

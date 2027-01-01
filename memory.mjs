@@ -44,13 +44,13 @@ export class ThreadMemory {
   }
 
   snapshot(project, action) {
-    this.index.exec('BEGIN IMMEDIATE')
     try {
       this.source.exec('BEGIN')
       const version = this.source.prepare('PRAGMA data_version').get().data_version
-      let forest = this.cache?.project === project && this.cache.version === version
-        ? this.cache.forest : null
-      if (!forest) forest = this.sync(project)
+      if (this.cache?.project === project && this.cache.version === version)
+        return action(this.cache.forest)
+      this.index.exec('BEGIN IMMEDIATE')
+      const forest = this.sync(project)
       this.index.exec('COMMIT')
       this.cache = { project, version, forest }
       return action(forest)
@@ -123,11 +123,22 @@ export class ThreadMemory {
       const { query, limit = 5, offset = 0, role } = args
       const ids = selectNodes(forest, args).filter(n => !n.archive).map(n => n.id)
       const { terms, table, match } = planSearch(query)
-      const where = ['m.thread_id IN (SELECT value FROM json_each(?))',
-        "m.streaming=0 AND m.role IN ('user','assistant')"]
+      const scope = 'm.thread_id IN (SELECT value FROM json_each(?))'
+      const where = ["m.streaming=0 AND m.role IN ('user','assistant')"]
       const values = [JSON.stringify(ids)]
+      // Short literal searches have no rank. Sort the covering index first,
+      // then visit bodies in order until we fill the page. LIMIT -1 prevents
+      // flattening, and CROSS JOIN keeps the ordered cursor outermost.
+      const from = match
+        ? `${table} JOIN ${messages} m ON m.rowid=${table}.rowid`
+        : `(SELECT m.rowid AS rid, m.created_at, m.message_id FROM ${messages} m
+              WHERE ${scope} ORDER BY m.created_at DESC,m.message_id LIMIT -1) AS ordered
+           CROSS JOIN ${messages} m ON m.rowid=ordered.rid
+           CROSS JOIN ${table} ON ${table}.rowid=m.rowid`
+      const order = match ? `${table}.rank,m.created_at DESC,m.message_id`
+        : 'ordered.created_at DESC,ordered.message_id'
       if (match) {
-        where.push(table + ' MATCH ?')
+        where.push(scope, table + ' MATCH ?')
         values.push(match)
       }
       if (role) {
@@ -145,9 +156,9 @@ export class ThreadMemory {
       const hits = this.source.prepare(`
         SELECT m.message_id AS messageId,m.thread_id AS threadId,m.role,m.created_at AS createdAt,
           json_extract(m.payload_json,'$.text') AS body
-        FROM ${table} JOIN ${messages} m ON m.rowid=${table}.rowid
+        FROM ${from}
         WHERE ${where.join(' AND ')}
-        ORDER BY ${match ? table + '.rank,' : ''}m.created_at DESC,m.message_id
+        ORDER BY ${order}
         LIMIT ? OFFSET ?`).all(...values, limit + 1, offset)
       return {
         hits: hits.slice(0, limit).map(({ body, ...hit }) => ({
@@ -220,10 +231,23 @@ function planSearch(query) {
 }
 
 function excerpt(body, terms) {
-  const lower = body.toLowerCase()
-  const positions = terms.map(t => lower.indexOf(t.toLowerCase())).filter(i => i >= 0)
-  const start = Math.min(...positions, body.length)
-  const offset = positions.length ? Math.max(0, [...body.slice(0,start)].length - 75) : 0
-  const chars = [...body]
-  return { offset, snippet: chars.slice(offset,offset + 240).join(''), truncated: offset > 0 || chars.length > 240 }
+  // Locate the first literal hit in original UTF-16 coordinates. Lowercasing
+  // the whole message can change its length and shift the read offset.
+  const escaped = terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const match = new RegExp(escaped.join('|'), 'iu').exec(body)
+  const position = match?.index ?? 0
+  // Step back up to 75 Unicode code points, keeping room for long keywords.
+  const lead = Math.min(75, 240 - [...(match?.[0] ?? '')].length)
+  let start = position
+  for (let i = 0; i < lead && start; i++) {
+    start--
+    if (start && body.codePointAt(start - 1) > 0xffff) start--
+  }
+  // Native search handles the common BMP-only prefix without an array.
+  let offset = start
+  const pair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g
+  const before = body.slice(0, start)
+  while (pair.test(before)) offset--
+  const snippet = [...body.slice(start, start + 480)].slice(0, 240).join('')
+  return { offset, snippet, truncated: start > 0 || start + snippet.length < body.length }
 }

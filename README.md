@@ -40,6 +40,25 @@ The environment MCP server `thread_memory` provides three read-only tools for th
 
 The server derives the project from T3's launcher thread or a unique workspace root when the thread environment variable is absent. It accepts no project override. A stdio worker can be shared by threads within a project, so always supply the desired thread ID for a relative query. Omitting both ID and scope searches the current project. Supplying an ID defaults to its entire tree. Other scopes include `thread`, `subtree` (including self), `ancestors` (nearest first), `children`, `siblings` and `neighbors` (self, parent and children). Pass a non-null `nextOffset` as `offset` for the next page. Maximum page sizes are 50 nodes, 15 hits, or 4,000 Unicode characters for a single message.
 
+### Limit the size of tool results
+
+Each tool accepts an optional `tokenBudget` between 256 and 8,192. The default is 1,200 per call. To change the server default, set `THREAD_TREE_TOKEN_BUDGET` in its MCP environment. Explicit arguments take precedence.
+
+```json
+{
+  "query": "login API",
+  "scope": "project",
+  "limit": 10,
+  "tokenBudget": 512
+}
+```
+
+The budget covers the serialized JSON text returned by the tool, including IDs, titles and pagination fields. A local `o200k_base` tokenizer measures larger responses. Other model tokenizers may count differently. The surrounding MCP envelope, tool definitions, prompt and model response are outside this limit.
+
+Search and tree results preserve their original order. If the page ends early, repeat the call with `offset` set to the returned `nextOffset`. On a stable dataset this returns the next item without skipping rows. A single oversized hit can lose its title or some snippet text. Its `messageId` and `offset` still locate the original passage for `read_message`. Message offsets count Unicode code points. Stop when `nextOffset` is null or you have enough evidence.
+
+### Indexes and privacy
+
 The server opens `~/.t3/userdata/statev2.sqlite` read-only and uses T3's native FTS5 trigram and CJK pair indexes. Queries take up to eight literal, whitespace-separated terms with AND semantics. Short terms without index coverage use a literal filter on eligible messages. Use project keywords, file names or error strings. This is lexical search. Only committed, indexed user and assistant messages are searchable. Archived threads can appear in tree metadata but archived bodies, tool logs, subagent and side chat messages are outside the native search index. Project scope follows the T3 database rather than client-only panel filters.
 
 The separate private index `~/.local/share/t3-thread-tree/memory/relations.sqlite` stores IDs, kinds and change stamps. On first use and after source changes, the server reconciles project edges and reads first-message markers only for new or changed candidates. Native relationships win. A full rebuild uses `node memory-server.mjs --sync`. It does not copy the message corpus or contact a model. The UI cache and MCP index both derive links from the initial marker. The MCP server runs independently of the desktop patch. Helpers require the local 7111 database schema and Node with SQLite FTS5 and contentless delete support (tested with Node 26.15.1).

@@ -2,34 +2,10 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as reference from './reference.mjs'
 import { threadForest, threadLayout } from './tree.mjs'
+import { discover } from './discover.mjs'
 
-// Minified bindings are specific to each supported desktop build.
+// Compatibility profiles for builds predating the current lineage and draft flow.
 const builds = {
-  '0.1.19-nightly.20270101.7111': {
-    commit: 'fbe592ace0a7',
-    chunk: 'BpkDF48H',
-    header: ['o', 'oL', 'A'],
-    hooks: ['let nn=tn+pt.filter(Zv)', 'me,v,_e,rt'],
-    section: ['an', 'ft', 'bn', 'nn', 'st'],
-    list: ['en', 'Av', 'cn', 'yn'],
-    bindings: {
-      DPj0YGcV: 'PpcakLw-', km: 'Mm', Mm: 'Im',
-      Si: '_m', S9: 'bC', t_: 'n1', g3: 'c7', aD: 'g9', Zt: 'Ln',
-      SH: 'cH', _J: 'eY', sP: 'xN', fC: 'pO', aF: 'cI', mz: 'cP',
-      oC: 'iT', sF: 'wR', l7: 'bE', nC: 'xO', o1: 'tt', a2: 'ot',
-      r1: 'ay', gU: 'wU', Sb: 'hD', yP: 'CR',
-    },
-    referenceFork: {
-      bindings: {
-        treeProjection: 'iT', di: 'ia', ax: 'b7', fg: 'pm', CO: 'xO', xe: 'so', yc: 'hv', lv: 'e4',
-        gE: 'vD', lC: 'rT', cy: 'h2', tc: 'm2', ad: 'ws', ae: 'tl', t4: 'pc', gn: 'cv',
-      },
-      title: 'let da=_5(Cr,l),fa=me(',
-      message: 'Cr',
-      success: 'va=!0;let e=Sa({prompt:hr,environmentId:p,instanceId:cr.instanceId',
-      record: 'B&&treeRecordReference(p,G.id,Sr,hr);',
-    },
-  },
   '0.1.19-nightly.20261229.6965': {
     commit: '946f06c6b57d',
     chunk: 'DOehG7zv',
@@ -82,10 +58,14 @@ const builds = {
 }
 const root = process.argv[2]
 const meta = JSON.parse(readFileSync(join(root, 'package.json')))
-const build = builds[meta.version]
-if (!build || meta.t3codeCommitHash !== build.commit)
+const legacy = builds[meta.version]
+if (meta.name !== 't3code' || !/^\d+\.\d+\.\d+-nightly\.\d{8}\.\d+$/.test(meta.version) ||
+    !/^[a-f0-9]{12,40}$/.test(meta.t3codeCommitHash ?? '') ||
+    (legacy && legacy.commit !== meta.t3codeCommitHash))
   throw Error('Incompatible T3 build. No changes made.')
-const file = join(root, 'apps/server/dist/client/assets/ChatView-' + build.chunk + '.js')
+const assets = join(root, 'apps/server/dist/client/assets')
+const build = legacy ?? discover(assets)
+const file = join(assets, 'ChatView-' + build.chunk + '.js')
 let source = readFileSync(file, 'utf8')
 function replace(needle, replacement) {
   if (source.split(needle).length !== 2) throw Error('Unexpected T3 component: ' + needle)
@@ -138,8 +118,8 @@ const panel = component('panel.js', build.bindings)
 source += '\n' + threadForest.toString() + '\n' + threadLayout.toString() + '\n' + panel
 source += '\n' + Object.values(reference).map((fn) => fn.toString()).join('\n')
 if (build.referenceFork) {
-  const { title, message, success, record, bindings } = build.referenceFork
-  replace(title, title.replace(message, 'B?treeReferenceTitle(' + message + '):' + message))
+  const { title, message, success, record, bindings, draftFlag = 'B' } = build.referenceFork
+  replace(title, title.replace('(' + message + ',', () => '(' + draftFlag + '?treeReferenceTitle(' + message + '):' + message + ','))
   replace(success, record + success)
   source += '\n' + component('reference.js', bindings)
 } else {

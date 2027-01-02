@@ -8,7 +8,7 @@ This is an unofficial Linux desktop customization. It patches a separate copy of
 
 ## Supported builds and views
 
-This customization targets the Linux desktop builds `0.1.19-nightly.20270101.7111` (commit `fbe592ace0a7`), `0.1.19-nightly.20261230.7019` (commit `1f9a4589f41f`) and `0.1.19-nightly.20261229.6965` (commit `946f06c6b57d`). It keeps T3's existing fork action and adds two views to ChatView.
+The installer discovers compatible Linux Nightly bundles from the structure of the thread header, Lineage, thread stores and draft flow. Tested on `0.1.19-nightly.20270102.7157` and `0.1.19-nightly.20270101.7111`. Older builds 7019 and 6965 use fixed compatibility profiles. It keeps T3's existing fork action and adds two views to ChatView.
 
 - **Thread details → Lineage** shows an indented tree for the current fork family. The list button restores the built-in view. Immediate parent actions remain available.
 - The **tree icon** in the thread header or Lineage section opens T3's right-hand sheet. Choose **This tree** for the current family or **Entire project** for every root in the current environment and project. A standalone thread opens the project view by default.
@@ -16,7 +16,7 @@ This customization targets the Linux desktop builds `0.1.19-nightly.20270101.711
 
 The panel reads T3's live thread shells, the current family, archived snapshots and older settled pages. It respects hidden or removed threads. Side chats and agents returned by T3 are included in the expanded panel. Hidden, inaccessible or unloaded relationships cannot be displayed. Other projects and environments stay separate. The panel can recover a lost reference from the first already loaded user message when a thread is opened. The sheet starts below the native workspace title bar. The [desktop](docs/panel.png) and [narrow window](docs/narrow.png) screenshots show sample threads and simulated window controls.
 
-## Reference forks (7111 and 7019)
+## Reference forks (7157, 7111 and 7019)
 
 Open the tree from the source thread, choose **Reference fork**, then type the task in the new draft and send it. The draft uses the same project, environment and checkout with normal project defaults. It has its own thread ID and carries only a plain-text source ID and a short read-on-demand instruction. Drafts suggest tree and message tools first, with a fallback of three messages of 800 characters each via `t3_thread_read`. This is a prompt hint and does not restrict subsequent tool calls. Project instructions, tools and any retrieved text still use context.
 
@@ -69,17 +69,25 @@ Run `npm ci --ignore-scripts`, `npm test`, then `python install-memory.py`. The 
 
 ## Install and verify
 
-The installer expects the original AppImage under `~/Applications/T3-Code.AppImage` and the standard user menu entry. It requires Python 3.11 or later, Node.js 24 or later, the Electron `asar` CLI and desktop-file-utils. It checks the version, verifies the patched JavaScript and compares archive entries before changing the launcher.
+Install the official Linux Nightly AppImage at `~/Applications/T3-Code.AppImage` and keep its standard user menu entry `t3code.desktop`. The installer also recognizes T3's extracted Nightly launchers and previous Thread Tree installations. It requires Python 3.11+, Node.js 24+, the Electron `asar` CLI and `desktop-file-utils`. The desktop patch works without the optional MCP server.
 
 ```sh
-node --test tree.test.mjs
-python install.py
+python3 install.py
+python3 install.py --status
 ```
 
-After an update use `python install.py --update`. This also handles a stock menu entry pointing to `~/.local/share/t3-nightly-<build>/squashfs-root/AppRun` after verifying that its archive matches the AppImage. When the URL handler points to the same desktop build, the installer redirects it too. The installer keeps earlier builds and records rollback entries under `~/.local/share/t3-thread-tree/launchers/`. Unsupported release hashes require updated component bindings in `patch.mjs`.
+Fully quit T3 Code and start **T3 Code (Nightly)** from the application menu. The tree icon appears in an open thread's header. An already running instance keeps its current code until it exits. Opening the original AppImage directly bypasses the patch.
 
-Quit T3 fully and start T3 Code from the application menu. Launching the original AppImage directly opens the stock build.
+### Updates and recovery
+
+- Keep replacing the official AppImage at the same path. The launcher checks for changes on startup. It does not download updates. The first launch after an update can take longer while the installer builds a separate AppDir. Subsequent launches reuse the verified copy.
+- The installer checks the bundle structure, runs a JavaScript syntax check, verifies that only the ChatView module changed inside the archive and runs the packaged CLI version command. These checks cannot guarantee UI compatibility with every future Nightly.
+- If adaptation fails, the launcher opens the stock AppImage and caches that decision until the image or patch changes. Check `~/.local/share/t3-thread-tree/install.log` and run `python3 install.py --update` to force a retry after updating this repository or fixing dependencies. The status command reports `tree` or `stock` for the last prepared build.
+- A private installer copy under `~/.local/share/t3-thread-tree/installer` keeps the launcher independent of this checkout. The hidden URL handler shares the same command. On systems with a user systemd manager, `t3-thread-tree-menu.path` watches for desktop entry changes and repairs recognized T3 launchers. Without it, rerun the installer if an updater replaces the menu entry.
+- Old numbered Thread Tree shortcuts move to `launchers/retired/` under the same data directory. Unrelated desktop entries are left alone. Earlier AppDirs are retained so a running session can finish. Each build can take around 700 MB.
+
+Run `python3 -m unittest` for installer tests using a temporary home. Run `npm ci --ignore-scripts` and `npm test` for the tree, reference and memory tests.
 
 ## Restore
 
-Run `python install.py --restore` to put the saved desktop entry back and restore the matching URL handler if present. Exit T3 and launch the restored app once to refresh the T3 CLI and URL handler. The script leaves custom builds under `~/.local/share/t3-thread-tree/T3-Code*` so an open session can finish. Only remove those directories after the original build is running. An upstream update can change the component names or replace the customization. Check compatibility before reinstalling.
+Run `python3 install.py --restore` to disable the user watcher and restore the stock menu entry and matching URL handler. You can also run `python3 ~/.local/share/t3-thread-tree/installer/install.py --restore` without the checkout. Quit T3 and launch it again. The numbered shortcuts stay retired. Only remove unused `T3-Code-*` build directories after exiting any sessions that use them. The original AppImage and optional MCP memory server are independent of the menu installer.
